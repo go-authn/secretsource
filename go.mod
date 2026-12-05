@@ -4,11 +4,11 @@ go 1.27.4
 
 require (
 	github.com/ebitengine/purego v0.11.2
-	github.com/go-authn/harden v0.2.0
+	github.com/go-authn/harden v0.3.0
 	github.com/go-freedesktop/secretservice v0.4.0
 	github.com/go-macos/keychain v0.3.1
 	github.com/spf13/cobra v1.10.2
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/term v0.48.0
 )
