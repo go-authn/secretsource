@@ -201,7 +201,8 @@ func TestReadCredFileRefusals(t *testing.T) {
 	oldStat, oldRead := statFile, readAll
 	defer func() { statFile, readAll = oldStat, oldRead }()
 	writeCred(t, dir, "ok", "x", 0o600)
-	statFile = func(*os.File) (os.FileInfo, error) { return nil, boom }
+	// A usable FileInfo beside the error: only the guard can refuse it.
+	statFile = func(f *os.File) (os.FileInfo, error) { st, _ := f.Stat(); return st, boom }
 	if _, err := readCredFile(dir + "/ok"); !errors.Is(err, boom) {
 		t.Fatalf("fstat error: %v", err)
 	}
