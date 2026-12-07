@@ -140,7 +140,7 @@ func TestCredsTPM2WithoutBinaryNamesTheReason(t *testing.T) {
 		return nil, "", &fs.PathError{Op: "fork/exec", Path: "/usr/bin/systemd-creds", Err: fs.ErrNotExist}
 	}
 	_, err := Open(context.Background(), "systemd-creds:pw")
-	if !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "TPM2") || !strings.Contains(err.Error(), "needs the systemd-creds binary") {
+	if !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "TPM2") || !strings.Contains(err.Error(), "needs the systemd-creds binary, which is not installed") {
 		t.Fatal(err)
 	}
 }

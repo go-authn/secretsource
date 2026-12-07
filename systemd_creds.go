@@ -125,7 +125,7 @@ func decryptCred(ctx context.Context, name string) ([]byte, error) {
 			return nil, err
 		}
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, exec.ErrNotFound) {
-			return nil, fmt.Errorf("%w: credential %s is %s; that needs the systemd-creds binary, which is not installed", ErrUnavailable, path, reason)
+			return nil, fmt.Errorf("%w: credential %s: %s; opening it needs the systemd-creds binary, which is not installed", ErrUnavailable, path, reason)
 		}
 		// The child's stderr is systemd-creds' own diagnostic from a decrypt
 		// that produced nothing; it never holds the secret.

@@ -76,7 +76,7 @@ func decryptInProcess(path, name string) (plain []byte, fallback string, err err
 
 // readCredFile reads a regular file of at most maxCredFile bytes.
 func readCredFile(path string) ([]byte, error) {
-	f, err := os.Open(path)
+	f, err := openNoFollow(path) // no link, and a FIFO swapped in cannot block
 	if err != nil {
 		return nil, err
 	}
