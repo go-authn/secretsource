@@ -74,12 +74,23 @@ Resolution:
    the directory 0700 too.
 2. If the variable is unset or the directory lacks `NAME`: `NAME` or `NAME.cred`
    in `/etc/credstore.encrypted`, `/run/credstore.encrypted`,
-   `/usr/lib/credstore.encrypted`, decrypted by `systemd-creds decrypt
-   --name=NAME PATH -`, run directly (no shell, empty environment, no stdin), the
-   secret read from stdout only, never from argv or the environment, at most 4096
-   bytes, ended with the context. A non-root caller tries `--user` (systemd 256
-   or later) first, then system scope. A credential whose embedded name differs
-   from `NAME` is refused by systemd-creds.
+   `/usr/lib/credstore.encrypted`. **systemd is not needed for a host-key
+   credential**: it is decrypted in-process, in pure Go, by
+   [go-authn/sdcreds](https://github.com/go-authn/sdcreds) (binary or base64
+   file; `/var/lib/systemd/credential.secret`, a fixed path that
+   `$SYSTEMD_CREDENTIAL_SECRET` cannot redirect, so a non-root caller usually
+   cannot read it; a null-key credential is left to the binary, which applies systemd's
+   boot policy), and the `systemd-creds` binary is not started. A credential
+   sealed with **TPM2** (`tpm2`, `host+tpm2`, with a public key), a user-scoped
+   one, one whose host key cannot be read, or a format sdcreds does not know
+   falls back to `systemd-creds decrypt --name=NAME PATH -`, run directly (no
+   shell, empty environment, no stdin), the secret read from stdout only, never
+   from argv or the environment, at most 4096 bytes, ended with the context. A
+   non-root caller tries `--user` (systemd 256 or later) first, then system
+   scope. Without the binary the error says why ("sealed with TPM2 ...; that
+   needs the systemd-creds binary, which is not installed"). A wrong host key, a
+   tampered file, an expired credential or one whose embedded name differs from
+   `NAME` is refused in-process, with the reason and never the secret.
 3. Any other system: `ErrUnavailable`.
 
 **No trimming.** `Open("systemd-creds:NAME")` returns the exact bytes: a trailing
