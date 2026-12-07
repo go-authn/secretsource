@@ -145,6 +145,27 @@ func TestCredsTPM2WithoutBinaryNamesTheReason(t *testing.T) {
 	}
 }
 
+// A null-key credential is left to the binary, whatever $SYSTEMD_FIRST_BOOT says.
+func TestCredsNullKeyFallsBackToBinary(t *testing.T) {
+	_, store := credEnv(t)
+	geteuidSet(0)
+	t.Setenv("SYSTEMD_FIRST_BOOT", "1")
+	blob, err := sdcreds.Encrypt([]byte("x"), sdcreds.EncryptOptions{Key: sdcreds.IDNull, Name: "pw"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeCred(t, store, "pw", string(blob), 0o600)
+	calls := 0
+	runCreds = func(context.Context, []string) ([]byte, string, error) {
+		calls++
+		return []byte("v"), "", nil
+	}
+	s, err := Open(context.Background(), "systemd-creds:pw")
+	if err != nil || string(s.Bytes()) != "v" || calls != 1 {
+		t.Fatal(err, calls)
+	}
+}
+
 // A user-scoped credential is not opened in system scope: it falls back.
 func TestCredsScopedFallsBackToBinary(t *testing.T) {
 	_, store := credEnv(t)

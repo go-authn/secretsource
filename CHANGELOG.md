@@ -7,8 +7,8 @@
   binary (and systemd) is no longer needed for it, which lets a CLI such as
   `authn-bridge mail-test` run on a host without systemd. The host secret is read
   from the fixed `/var/lib/systemd/credential.secret`, never from
-  `$SYSTEMD_CREDENTIAL_SECRET`; a null-key credential opens only under systemd's
-  own null-key policy.
+  `$SYSTEMD_CREDENTIAL_SECRET`; a null-key credential is left to the
+  `systemd-creds` binary, which applies systemd's boot policy.
 - TPM2 (`tpm2`, `host+tpm2`, public key), user-scoped credentials, an unreadable
   host key and unknown formats still use the `systemd-creds` binary, as before;
   when it is absent the error names the reason ("sealed with TPM2 ...; needs the

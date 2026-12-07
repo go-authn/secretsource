@@ -17,6 +17,8 @@ var hostKeySource = func() sdcreds.HostKeySource {
 	return sdcreds.HostKeyFile{Path: sdcreds.DefaultHostSecretPath}
 }
 
+var errNullToBinary = errors.New("null-key credential: left to systemd-creds")
+
 // Seams for the tests: a failing fstat or read cannot be provoked on a file.
 var (
 	statFile = func(f *os.File) (os.FileInfo, error) { return f.Stat() }
@@ -28,11 +30,10 @@ var (
 const maxCredFile = sdcreds.EncryptedMax*2 + 4096
 
 // decryptInProcess opens the credstore file at path with sdcreds, in pure Go.
-// It handles host-key credentials (and null-key ones when systemd's own null
-// policy allows it) in system scope. It returns exactly one of:
+// It handles host-key credentials in system scope. It returns exactly one of:
 //   - the plaintext;
 //   - fallback != "": the reason sdcreds cannot decide (TPM2 or public-key
-//     sealing, a user scope, an unreadable host key, an unknown format), so the
+//     sealing, the null key, a user scope, an unreadable host key, an unknown format), so the
 //     caller may ask the systemd-creds binary;
 //   - err != nil with fallback == "": a verdict the binary would only repeat
 //     (wrong key or tampered data, name mismatch, expired, null key refused,
@@ -49,9 +50,11 @@ func decryptInProcess(path, name string) (plain []byte, fallback string, err err
 		raw = blob // base64 text, as `systemd-creds encrypt` writes it
 	}
 	out, _, derr := sdcreds.Decrypt(raw, sdcreds.DecryptOptions{
-		HostKey:    hostKeySource(),
-		Name:       &name,
-		NullPolicy: sdcreds.SystemNullPolicy(),
+		HostKey: hostKeySource(),
+		Name:    &name,
+		// The null-key policy reads $SYSTEMD_FIRST_BOOT, which the binary
+		// (empty environment) never sees: let the binary decide.
+		NullPolicy: func() error { return errNullToBinary },
 	})
 	if derr == nil {
 		if len(out) > MaxSize {
@@ -62,6 +65,8 @@ func decryptInProcess(path, name string) (plain []byte, fallback string, err err
 	}
 	var um *sdcreds.UnsupportedModeError
 	switch {
+	case errors.Is(derr, errNullToBinary):
+		return nil, "sealed with the null key, whose boot policy only the binary applies", nil
 	case errors.Is(derr, sdcreds.ErrAuth):
 		return nil, "", fmt.Errorf("%w: credential %s did not authenticate with this host's key: it was sealed on another machine, with another host key, or the file was altered; the credential may need re-sealing: run `systemd-creds encrypt` again from a copy of the secret", ErrUnavailable, path)
 	case errors.Is(derr, sdcreds.ErrNameMismatch), errors.Is(derr, sdcreds.ErrExpired), errors.Is(derr, sdcreds.ErrNullRefused), errors.Is(derr, sdcreds.ErrTooLarge):
