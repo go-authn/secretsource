@@ -97,6 +97,12 @@ func decryptCred(ctx context.Context, name string) ([]byte, error) {
 	if path == "" {
 		return nil, fmt.Errorf("%w: credential %q is neither in $CREDENTIALS_DIRECTORY nor readable in a credstore.encrypted directory", ErrNotFound, name)
 	}
+	// In-process first: a host-key credential needs no systemd-creds binary.
+	plain, reason, err := decryptInProcess(path, name)
+	if err != nil || reason == "" {
+		return plain, err
+	}
+	// sdcreds cannot decide (TPM2, user scope, ...): ask the binary.
 	// systemd 256 added --user: a user-scoped credential only decrypts in the
 	// user's context. A non-root caller tries it first, then system scope.
 	scopes := []string{""}
@@ -118,9 +124,12 @@ func decryptCred(ctx context.Context, name string) ([]byte, error) {
 		if errors.Is(err, ErrTooLarge) || ctx.Err() != nil {
 			return nil, err
 		}
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, exec.ErrNotFound) {
+			return nil, fmt.Errorf("%w: credential %s is %s; that needs the systemd-creds binary, which is not installed", ErrUnavailable, path, reason)
+		}
 		// The child's stderr is systemd-creds' own diagnostic from a decrypt
 		// that produced nothing; it never holds the secret.
-		last = fmt.Errorf("%w: systemd-creds decrypt %s: %v: %s; the credential may need re-sealing (the TPM2 PCR policy or the host key it was sealed to may have changed): run `systemd-creds encrypt` again from a copy of the secret", ErrUnavailable, path, err, clip(strings.TrimSpace(stderr)))
+		last = fmt.Errorf("%w: systemd-creds decrypt %s (in-process: %s): %v: %s; the credential may need re-sealing (the TPM2 PCR policy or the host key it was sealed to may have changed): run `systemd-creds encrypt` again from a copy of the secret", ErrUnavailable, path, reason, err, clip(strings.TrimSpace(stderr)))
 	}
 	return nil, last
 }

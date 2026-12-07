@@ -1,0 +1,99 @@
+package secretsource
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/go-authn/sdcreds"
+)
+
+// hostKeySource yields the host secret for in-process decryption. The path is
+// fixed: HostKeyFile{} alone would honour $SYSTEMD_CREDENTIAL_SECRET, which the
+// systemd-creds child never sees (it runs with an empty environment) and which a
+// caller must not be able to redirect. A seam for the tests.
+var hostKeySource = func() sdcreds.HostKeySource {
+	return sdcreds.HostKeyFile{Path: sdcreds.DefaultHostSecretPath}
+}
+
+// Seams for the tests: a failing fstat or read cannot be provoked on a file.
+var (
+	statFile = func(f *os.File) (os.FileInfo, error) { return f.Stat() }
+	readAll  = io.ReadAll
+)
+
+// maxCredFile bounds the bytes read from a credstore file: the armoured form of
+// the largest credential sdcreds accepts, with generous room for line breaks.
+const maxCredFile = sdcreds.EncryptedMax*2 + 4096
+
+// decryptInProcess opens the credstore file at path with sdcreds, in pure Go.
+// It handles host-key credentials (and null-key ones when systemd's own null
+// policy allows it) in system scope. It returns exactly one of:
+//   - the plaintext;
+//   - fallback != "": the reason sdcreds cannot decide (TPM2 or public-key
+//     sealing, a user scope, an unreadable host key, an unknown format), so the
+//     caller may ask the systemd-creds binary;
+//   - err != nil with fallback == "": a verdict the binary would only repeat
+//     (wrong key or tampered data, name mismatch, expired, null key refused,
+//     too large).
+//
+// No message holds secret bytes: sdcreds errors name only formats, ids and the
+// embedded credential name.
+func decryptInProcess(path, name string) (plain []byte, fallback string, err error) {
+	raw, rerr := readCredFile(path)
+	if rerr != nil {
+		return nil, fmt.Sprintf("the file could not be read in-process (%v)", rerr), nil
+	}
+	if blob, uerr := sdcreds.Unarmor(raw); uerr == nil && len(blob) > 0 {
+		raw = blob // base64 text, as `systemd-creds encrypt` writes it
+	}
+	out, _, derr := sdcreds.Decrypt(raw, sdcreds.DecryptOptions{
+		HostKey:    hostKeySource(),
+		Name:       &name,
+		NullPolicy: sdcreds.SystemNullPolicy(),
+	})
+	if derr == nil {
+		if len(out) > MaxSize {
+			clear(out)
+			return nil, "", fmt.Errorf("%w: credential %q is longer than %d bytes", ErrTooLarge, name, MaxSize)
+		}
+		return out, "", nil
+	}
+	var um *sdcreds.UnsupportedModeError
+	switch {
+	case errors.Is(derr, sdcreds.ErrAuth):
+		return nil, "", fmt.Errorf("%w: credential %s did not authenticate with this host's key: it was sealed on another machine, with another host key, or the file was altered; the credential may need re-sealing: run `systemd-creds encrypt` again from a copy of the secret", ErrUnavailable, path)
+	case errors.Is(derr, sdcreds.ErrNameMismatch), errors.Is(derr, sdcreds.ErrExpired), errors.Is(derr, sdcreds.ErrNullRefused), errors.Is(derr, sdcreds.ErrTooLarge):
+		return nil, "", fmt.Errorf("%w: credential %s: %v", ErrUnavailable, path, derr)
+	case errors.As(derr, &um) && um.Known:
+		return nil, fmt.Sprintf("sealed with TPM2 or a public key (%s); sdcreds does not open it", um.Mode), nil
+	case errors.Is(derr, sdcreds.ErrScope):
+		return nil, "scoped to a user, which sdcreds cannot open without that user's context", nil
+	}
+	return nil, fmt.Sprintf("sdcreds could not open it (%v)", derr), nil
+}
+
+// readCredFile reads a regular file of at most maxCredFile bytes.
+func readCredFile(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := statFile(f)
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
+	b, err := readAll(io.LimitReader(f, maxCredFile+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > maxCredFile {
+		return nil, errors.New("file too large")
+	}
+	return b, nil
+}

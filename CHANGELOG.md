@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.13.0
+
+- `systemd-creds:NAME` decrypts a host-key `credstore.encrypted` credential
+  in-process with `github.com/go-authn/sdcreds` v0.4.5: the `systemd-creds`
+  binary (and systemd) is no longer needed for it, which lets a CLI such as
+  `authn-bridge mail-test` run on a host without systemd. The host secret is read
+  from the fixed `/var/lib/systemd/credential.secret`, never from
+  `$SYSTEMD_CREDENTIAL_SECRET`; a null-key credential opens only under systemd's
+  own null-key policy.
+- TPM2 (`tpm2`, `host+tpm2`, public key), user-scoped credentials, an unreadable
+  host key and unknown formats still use the `systemd-creds` binary, as before;
+  when it is absent the error names the reason ("sealed with TPM2 ...; needs the
+  systemd-creds binary") instead of a bare exec failure.
+- A wrong host key, a tampered file, an expired credential, a name mismatch or a
+  secret over 4096 bytes is refused in-process, with its reason and no secret
+  bytes in the message. The 4096-byte cap, name validation and binary-safe
+  bytes are unchanged.
+
 ## v0.12.0
 
 - `secretflag.AddFrom` registers only `--<name>-from` (no deprecated plain

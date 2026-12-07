@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-authn/sdcreds"
 )
 
 // credEnv points the seams at a temp tree: a credentials directory and one
@@ -18,8 +20,12 @@ import (
 func credEnv(t *testing.T) (credDir, store string) {
 	t.Helper()
 	credDir, store = t.TempDir(), t.TempDir()
-	oldGoos, oldEnv, oldEuid, oldRun, oldStore := goos, getenv, geteuid, runCreds, credstoreEnc
-	t.Cleanup(func() { goos, getenv, geteuid, runCreds, credstoreEnc = oldGoos, oldEnv, oldEuid, oldRun, oldStore })
+	oldGoos, oldEnv, oldEuid, oldRun, oldStore, oldKey := goos, getenv, geteuid, runCreds, credstoreEnc, hostKeySource
+	t.Cleanup(func() {
+		goos, getenv, geteuid, runCreds, credstoreEnc, hostKeySource = oldGoos, oldEnv, oldEuid, oldRun, oldStore, oldKey
+	})
+	// Never the machine's own /var/lib/systemd/credential.secret.
+	hostKeySource = func() sdcreds.HostKeySource { return testHostKey }
 	goos = "linux"
 	getenv = func(k string) string {
 		if k == "CREDENTIALS_DIRECTORY" {
