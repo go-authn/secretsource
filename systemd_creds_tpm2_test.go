@@ -175,3 +175,19 @@ func (a askedTPM) Unseal(*sdcreds.TPM2Params) ([]byte, error) {
 	a.ch <- struct{}{}
 	return nil, sdcreds.ErrPCRChanged
 }
+
+// ctxUnsealer with a done context returns its error and never calls the TPM.
+func TestCtxUnsealerDoneContextSkipsTheTPM(t *testing.T) {
+	asked := make(chan struct{}, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	b, err := ctxUnsealer{ctx, askedTPM{asked}}.Unseal(&sdcreds.TPM2Params{})
+	if b != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %q, %v", b, err)
+	}
+	select {
+	case <-asked:
+		t.Fatal("the TPM was asked with a cancelled context")
+	case <-time.After(200 * time.Millisecond):
+	}
+}
