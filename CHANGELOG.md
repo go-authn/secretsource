@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.14.0
+
+- Requires `github.com/go-authn/sdcreds` v0.5.0. `systemd-creds:NAME` now also
+  decrypts credentials sealed with TPM2 (`tpm2`, `host+tpm2`, scoped, PCR
+  policy or none, pinned SRK) in-process, through the kernel resource manager
+  `/dev/tpmrm0`, with no `systemd-creds` binary. A changed PCR state
+  (`ErrPCRChanged`) or a key that belongs to another TPM is refused with its
+  reason and wrapped in `ErrUnavailable`.
+- A PIN, `tpm2+public-key` or pcrlock credential, or a host with no reachable
+  `/dev/tpmrm0`, still uses the `systemd-creds` binary, as before.
+- New indirect dependencies: go-tpm2 (`tpm2`, `common`, `devtpm`), pure Go.
+
 ## v0.13.0
 
 - `systemd-creds:NAME` decrypts a host-key `credstore.encrypted` credential

@@ -20,10 +20,12 @@ import (
 func credEnv(t *testing.T) (credDir, store string) {
 	t.Helper()
 	credDir, store = t.TempDir(), t.TempDir()
-	oldGoos, oldEnv, oldEuid, oldRun, oldStore, oldKey := goos, getenv, geteuid, runCreds, credstoreEnc, hostKeySource
+	oldGoos, oldEnv, oldEuid, oldRun, oldStore, oldKey, oldTPM := goos, getenv, geteuid, runCreds, credstoreEnc, hostKeySource, tpm2Unsealer
 	t.Cleanup(func() {
-		goos, getenv, geteuid, runCreds, credstoreEnc, hostKeySource = oldGoos, oldEnv, oldEuid, oldRun, oldStore, oldKey
+		goos, getenv, geteuid, runCreds, credstoreEnc, hostKeySource, tpm2Unsealer = oldGoos, oldEnv, oldEuid, oldRun, oldStore, oldKey, oldTPM
 	})
+	// Never the machine's own TPM.
+	tpm2Unsealer = &fakeTPM{err: sdcreds.ErrTPM2Unavailable}
 	// Never the machine's own /var/lib/systemd/credential.secret.
 	hostKeySource = func() sdcreds.HostKeySource { return testHostKey }
 	goos = "linux"

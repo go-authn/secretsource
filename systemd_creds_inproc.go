@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/go-authn/sdcreds"
+	"github.com/go-authn/sdcreds/tpm2unseal"
 )
 
 // hostKeySource yields the host secret for in-process decryption. The path is
@@ -16,6 +17,11 @@ import (
 var hostKeySource = func() sdcreds.HostKeySource {
 	return sdcreds.HostKeyFile{Path: sdcreds.DefaultHostSecretPath}
 }
+
+// tpm2Unsealer opens the TPM for tpm2 and host+tpm2 credentials, in pure Go:
+// the kernel resource manager /dev/tpmrm0, the same device systemd-creds
+// uses by default. A seam for the tests.
+var tpm2Unsealer sdcreds.TPM2Unsealer = tpm2unseal.New("")
 
 var errNullToBinary = errors.New("null-key credential: left to systemd-creds")
 
@@ -51,6 +57,7 @@ func decryptInProcess(path, name string) (plain []byte, fallback string, err err
 	}
 	out, _, derr := sdcreds.Decrypt(raw, sdcreds.DecryptOptions{
 		HostKey: hostKeySource(),
+		TPM2:    tpm2Unsealer,
 		Name:    &name,
 		// The null-key policy reads $SYSTEMD_FIRST_BOOT, which the binary
 		// (empty environment) never sees: let the binary decide.
@@ -69,10 +76,14 @@ func decryptInProcess(path, name string) (plain []byte, fallback string, err err
 		return nil, "sealed with the null key, whose boot policy only the binary applies", nil
 	case errors.Is(derr, sdcreds.ErrAuth):
 		return nil, "", fmt.Errorf("%w: credential %s did not authenticate with this host's key: it was sealed on another machine, with another host key, or the file was altered; the credential may need re-sealing: run `systemd-creds encrypt` again from a copy of the secret", ErrUnavailable, path)
-	case errors.Is(derr, sdcreds.ErrNameMismatch), errors.Is(derr, sdcreds.ErrExpired), errors.Is(derr, sdcreds.ErrNullRefused), errors.Is(derr, sdcreds.ErrTooLarge):
+	case errors.Is(derr, sdcreds.ErrNameMismatch), errors.Is(derr, sdcreds.ErrExpired), errors.Is(derr, sdcreds.ErrNullRefused), errors.Is(derr, sdcreds.ErrTooLarge),
+		errors.Is(derr, sdcreds.ErrPCRChanged), errors.Is(derr, sdcreds.ErrTPM2Key):
+		// A changed PCR state or a key of another TPM: the binary would only repeat it.
 		return nil, "", fmt.Errorf("%w: credential %s: %v", ErrUnavailable, path, derr)
+	case errors.Is(derr, sdcreds.ErrTPM2Unavailable):
+		return nil, "sealed with TPM2, and no TPM could be opened in-process", nil
 	case errors.As(derr, &um) && um.Known:
-		return nil, fmt.Sprintf("sealed with TPM2 or a public key (%s); sdcreds does not open it", um.Mode), nil
+		return nil, fmt.Sprintf("sealed with a mode sdcreds does not open (%s: a PIN, a public key or pcrlock)", um.Mode), nil
 	case errors.Is(derr, sdcreds.ErrScope):
 		return nil, "scoped to a user, which sdcreds cannot open without that user's context", nil
 	}
