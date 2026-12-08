@@ -154,11 +154,24 @@ func TestCredsTPM2CancelledContextSkipsTheTPM(t *testing.T) {
 	_, store := credEnv(t)
 	geteuidSet(0)
 	writeCred(t, store, "pw", string(wellFormedTPM2()), 0o600)
-	f := &fakeTPM{err: sdcreds.ErrPCRChanged}
-	tpm2Unsealer = f
+	asked := make(chan struct{}, 1)
+	tpm2Unsealer = askedTPM{asked}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := Open(ctx, "systemd-creds:pw"); err == nil || f.calls != 0 {
-		t.Fatalf("err=%v calls=%d", err, f.calls)
+	if _, err := Open(ctx, "systemd-creds:pw"); err == nil {
+		t.Fatal("a cancelled context opened the credential")
 	}
+	select {
+	case <-asked:
+		t.Fatal("the TPM was asked with a cancelled context")
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// askedTPM signals every call.
+type askedTPM struct{ ch chan struct{} }
+
+func (a askedTPM) Unseal(*sdcreds.TPM2Params) ([]byte, error) {
+	a.ch <- struct{}{}
+	return nil, sdcreds.ErrPCRChanged
 }
