@@ -98,7 +98,7 @@ func decryptCred(ctx context.Context, name string) ([]byte, error) {
 		return nil, fmt.Errorf("%w: credential %q is neither in $CREDENTIALS_DIRECTORY nor readable in a credstore.encrypted directory", ErrNotFound, name)
 	}
 	// In-process first: a host-key credential needs no systemd-creds binary.
-	plain, reason, err := decryptInProcess(path, name)
+	plain, reason, err := decryptInProcess(ctx, path, name)
 	if err != nil || reason == "" {
 		return plain, err
 	}

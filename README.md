@@ -81,7 +81,12 @@ Resolution:
    `$SYSTEMD_CREDENTIAL_SECRET` cannot redirect, so a non-root caller usually
    cannot read it; a null-key credential is left to the binary, which applies systemd's
    boot policy), and the `systemd-creds` binary is not started. A credential
-   sealed with **TPM2** (`tpm2`, `host+tpm2`, with a public key), a user-scoped
+   sealed with **TPM2** (`tpm2`, `host+tpm2`, PCR policy or none, pinned
+   SRK) is unsealed in-process too, through `/dev/tpmrm0`, bounded by the
+   context; a changed PCR state is refused with its
+   reason (re-seal the credential). A credential sealed with a PIN, a public key
+   or pcrlock (modes sdcreds refuses), one that needs another TPM device, a scoped
+   (`--uid`/`--user`) TPM2 credential, a user-scoped
    one, one whose host key cannot be read, or a format sdcreds does not know
    falls back to `systemd-creds decrypt --name=NAME PATH -`, run directly (no
    shell, empty environment, no stdin), the secret read from stdout only, never
