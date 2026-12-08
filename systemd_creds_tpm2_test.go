@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-authn/sdcreds"
 )
@@ -107,11 +108,57 @@ func TestCredsTPM2UnsupportedModeFallsBackToBinary(t *testing.T) {
 	b := wellFormedTPM2()
 	copy(b, []byte{0xfa, 0xf7, 0xeb, 0x93, 0x41, 0xe3, 0x41, 0x2c, 0xa1, 0xa4, 0x36, 0xf9, 0x5a, 0x29, 0x36, 0x2f}) // tpm2+public-key
 	writeCred(t, store, "pw", string(b), 0o600)
+	f := &fakeTPM{err: errors.New("must not be asked")}
+	tpm2Unsealer = f
 	runCreds = func(context.Context, []string) ([]byte, string, error) {
 		return []byte("from-binary"), "", nil
 	}
 	s, err := Open(context.Background(), "systemd-creds:pw")
-	if err != nil || string(s.Bytes()) != "from-binary" {
-		t.Fatal(err)
+	if err != nil || string(s.Bytes()) != "from-binary" || f.calls != 0 {
+		t.Fatalf("err=%v calls=%d", err, f.calls)
+	}
+}
+
+// blockingTPM never answers until released: a stuck TPM device.
+type blockingTPM struct{ release chan struct{} }
+
+func (b blockingTPM) Unseal(*sdcreds.TPM2Params) ([]byte, error) {
+	<-b.release
+	return []byte("late-secret"), nil
+}
+
+// A stuck TPM does not hold Open past its context, and the binary is not run.
+func TestCredsTPM2StuckDeviceHonoursContext(t *testing.T) {
+	_, store := credEnv(t)
+	geteuidSet(0)
+	writeCred(t, store, "pw", string(wellFormedTPM2()), 0o600)
+	b := blockingTPM{make(chan struct{})}
+	defer close(b.release)
+	tpm2Unsealer = b
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := Open(ctx, "systemd-creds:pw"); done <- err }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrUnavailable) || !errors.Is(err, context.DeadlineExceeded) && !strings.Contains(err.Error(), "deadline") {
+			t.Fatalf("got %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Open ignored its context")
+	}
+}
+
+// An already-cancelled context never reaches the TPM.
+func TestCredsTPM2CancelledContextSkipsTheTPM(t *testing.T) {
+	_, store := credEnv(t)
+	geteuidSet(0)
+	writeCred(t, store, "pw", string(wellFormedTPM2()), 0o600)
+	f := &fakeTPM{err: sdcreds.ErrPCRChanged}
+	tpm2Unsealer = f
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := Open(ctx, "systemd-creds:pw"); err == nil || f.calls != 0 {
+		t.Fatalf("err=%v calls=%d", err, f.calls)
 	}
 }

@@ -236,7 +236,7 @@ func TestReadCredFileRefusals(t *testing.T) {
 	if _, err := readCredFile(dir + "/absent"); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("a missing file: %v", err)
 	}
-	if out, reason, err := decryptInProcess(dir+"/absent", "x"); out != nil || err != nil || !strings.Contains(reason, "could not be read") {
+	if out, reason, err := decryptInProcess(context.Background(), dir+"/absent", "x"); out != nil || err != nil || !strings.Contains(reason, "could not be read") {
 		t.Fatalf("%q %v", reason, err)
 	}
 	writeCred(t, dir, "big", strings.Repeat("a", maxCredFile+1), 0o600)
@@ -261,7 +261,7 @@ func FuzzInProcessCred(f *testing.F) {
 		if err := os.WriteFile(p, data, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		out, reason, err := decryptInProcess(p, "pw")
+		out, reason, err := decryptInProcess(context.Background(), p, "pw")
 		if out != nil && (err != nil || reason != "") {
 			t.Fatal("plaintext with an error")
 		}
