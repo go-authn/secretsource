@@ -137,6 +137,35 @@ func (b blockingTPM) Unseal(*sdcreds.TPM2Params) ([]byte, error) {
 	return []byte("late-secret"), nil
 }
 
+// ctxAwareTPM implements UnsealContext: it must get ctx and be asked nothing else.
+type ctxAwareTPM struct {
+	ctx      context.Context
+	unseals  int
+	contexts int
+}
+
+func (c *ctxAwareTPM) Unseal(*sdcreds.TPM2Params) ([]byte, error) {
+	c.unseals++
+	return nil, errors.New("Unseal must not be used")
+}
+
+func (c *ctxAwareTPM) UnsealContext(ctx context.Context, _ *sdcreds.TPM2Params) ([]byte, error) {
+	c.contexts++
+	c.ctx = ctx
+	return []byte("sealed"), nil
+}
+
+// An unsealer that takes a context is handed it, and Unseal is not used.
+func TestCtxUnsealerHandsTheContextToAContextUnsealer(t *testing.T) {
+	type key struct{}
+	ctx := context.WithValue(context.Background(), key{}, "mine")
+	f := &ctxAwareTPM{}
+	b, err := ctxUnsealer{ctx, f}.Unseal(&sdcreds.TPM2Params{})
+	if err != nil || string(b) != "sealed" || f.unseals != 0 || f.contexts != 1 || f.ctx.Value(key{}) != "mine" {
+		t.Fatalf("b=%q err=%v unseals=%d contexts=%d ctx=%v", b, err, f.unseals, f.contexts, f.ctx)
+	}
+}
+
 // A secret that arrives after the deadline is wiped, not left on the heap.
 func TestCtxUnsealerWipesALateSecret(t *testing.T) {
 	secret := []byte("late-secret")
