@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.14.1
+
+- Requires `github.com/go-authn/sdcreds` v0.6.0. A cancelled or expired context
+  now reaches the in-process TPM2 unseal (`UnsealContext`): no further command is
+  sent, the TPM objects are flushed, a secret that arrives late is wiped and the
+  transport is closed, so a stuck TPM no longer leaves a descriptor and
+  goroutines behind for good (v0.14.0 abandoned the unseal and kept both). A
+  character device's `Close` may still wait on a pending read: bound the
+  concurrency of `Open` on a host with a wedged TPM.
+- Corrects the v0.14.0 notes: a PIN or pcrlock credential cannot occur in a
+  credential file (see below), so only `tpm2+public-key` falls back to the binary.
+
 ## v0.14.0
 
 - Requires `github.com/go-authn/sdcreds` v0.5.0. `systemd-creds:NAME` now also
@@ -8,8 +20,11 @@
   `/dev/tpmrm0`, with no `systemd-creds` binary. A changed PCR state
   (`ErrPCRChanged`) or a key that belongs to another TPM is refused with its
   reason and wrapped in `ErrUnavailable`.
-- A PIN, `tpm2+public-key` or pcrlock credential, or a host with no reachable
-  `/dev/tpmrm0`, still uses the `systemd-creds` binary, as before.
+- A `tpm2+public-key` credential, or a host with no reachable `/dev/tpmrm0`,
+  still uses the `systemd-creds` binary, as before. (A PIN, PolicyAuthValue, or
+  pcrlock, PolicyAuthorizeNV, credential cannot occur in a credential file: the
+  format has no id for them, sdcreds v0.5.0 `ids.go:9-11`. The earlier wording of
+  this entry and of the README listed them by mistake.)
 - New indirect dependencies: go-tpm2 (`tpm2`, `common`, `devtpm`), pure Go.
 
 ## v0.13.0

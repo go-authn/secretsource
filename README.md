@@ -84,8 +84,8 @@ Resolution:
    sealed with **TPM2** (`tpm2`, `host+tpm2`, PCR policy or none, pinned
    SRK) is unsealed in-process too, through `/dev/tpmrm0`, bounded by the
    context; a changed PCR state is refused with its
-   reason (re-seal the credential). A credential sealed with a PIN, a public key
-   or pcrlock (modes sdcreds refuses), one that needs another TPM device, a scoped
+   reason (re-seal the credential). A `tpm2+public-key` credential (a mode
+   sdcreds recognises but does not open), one that needs another TPM device, a scoped
    (`--uid`/`--user`) TPM2 credential, a user-scoped
    one, one whose host key cannot be read, or a format sdcreds does not know
    falls back to `systemd-creds decrypt --name=NAME PATH -`, run directly (no
