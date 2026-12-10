@@ -3,6 +3,7 @@
 package secretsource
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/go-authn/sdcreds"
+	"github.com/go-authn/sdcreds/tpm2unseal"
 )
 
 // fakeTPM is a TPM2Unsealer that records what it was asked and answers err.
@@ -120,19 +122,88 @@ func TestCredsTPM2UnsupportedModeFallsBackToBinary(t *testing.T) {
 }
 
 // blockingTPM never answers until released: a stuck TPM device.
-type blockingTPM struct{ release chan struct{} }
+// A non-nil secret is the slice it hands back, so a test can watch it wiped.
+type blockingTPM struct {
+	release chan struct{}
+	secret  []byte
+}
 
 func (b blockingTPM) Unseal(*sdcreds.TPM2Params) ([]byte, error) {
 	<-b.release
+	if b.secret != nil {
+		return b.secret, nil
+	}
 	return []byte("late-secret"), nil
 }
+
+// ctxAwareTPM implements UnsealContext: it must get ctx and be asked nothing else.
+type ctxAwareTPM struct {
+	ctx      context.Context
+	unseals  int
+	contexts int
+}
+
+func (c *ctxAwareTPM) Unseal(*sdcreds.TPM2Params) ([]byte, error) {
+	c.unseals++
+	return nil, errors.New("Unseal must not be used")
+}
+
+func (c *ctxAwareTPM) UnsealContext(ctx context.Context, _ *sdcreds.TPM2Params) ([]byte, error) {
+	c.contexts++
+	c.ctx = ctx
+	return []byte("sealed"), nil
+}
+
+// An unsealer that takes a context is handed it, and Unseal is not used.
+func TestCtxUnsealerHandsTheContextToAContextUnsealer(t *testing.T) {
+	type key struct{}
+	ctx := context.WithValue(context.Background(), key{}, "mine")
+	f := &ctxAwareTPM{}
+	b, err := ctxUnsealer{ctx, f}.Unseal(&sdcreds.TPM2Params{})
+	if err != nil || string(b) != "sealed" || f.unseals != 0 || f.contexts != 1 || f.ctx.Value(key{}) != "mine" {
+		t.Fatalf("b=%q err=%v unseals=%d contexts=%d ctx=%v", b, err, f.unseals, f.contexts, f.ctx)
+	}
+}
+
+// A secret that arrives after the deadline is wiped, not left on the heap.
+func TestCtxUnsealerWipesALateSecret(t *testing.T) {
+	secret := []byte("late-secret")
+	wiped := make(chan struct{}, 1)
+	old := wipeSecret
+	wipeSecret = func(b []byte) { old(b); wiped <- struct{}{} }
+	defer func() { wipeSecret = old }()
+	b := blockingTPM{release: make(chan struct{}), secret: secret}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	got, err := ctxUnsealer{ctx, b}.Unseal(&sdcreds.TPM2Params{})
+	if got != nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	close(b.release) // the TPM answers after the deadline
+	select {
+	case <-wiped: // the channel orders the wipe before this read
+	case <-time.After(5 * time.Second):
+		t.Fatal("the late secret was never wiped")
+	}
+	if !bytes.Equal(secret, make([]byte, len(secret))) {
+		t.Fatalf("the late secret was not zeroed: %q", secret)
+	}
+}
+
+// The real unsealer has UnsealContext: were it to lose it in an sdcreds update,
+// ctxUnsealer would silently fall back to abandoning the unseal. (The close of
+// a stuck transport is not asserted here: a swtpm connection times out by
+// itself after 60 s, the same as the unsealer's close bound, so a test over a
+// real transport cannot tell the two paths apart. That behaviour is tested in
+// sdcreds, tpm2unseal.TestUnsealContextClosesAStuckTransport, with a seam.)
+var _ contextUnsealer = (*tpm2unseal.Unsealer)(nil)
 
 // A stuck TPM does not hold Open past its context, and the binary is not run.
 func TestCredsTPM2StuckDeviceHonoursContext(t *testing.T) {
 	_, store := credEnv(t)
 	geteuidSet(0)
 	writeCred(t, store, "pw", string(wellFormedTPM2()), 0o600)
-	b := blockingTPM{make(chan struct{})}
+	b := blockingTPM{release: make(chan struct{})}
 	defer close(b.release)
 	tpm2Unsealer = b
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)

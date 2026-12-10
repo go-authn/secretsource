@@ -24,9 +24,25 @@ var hostKeySource = func() sdcreds.HostKeySource {
 // uses by default. A seam for the tests.
 var tpm2Unsealer sdcreds.TPM2Unsealer = tpm2unseal.New("")
 
+// wipeSecret clears a secret nobody will take. A seam for the tests.
+var wipeSecret = func(b []byte) { clear(b) }
+
+// contextUnsealer is the optional context-aware unseal of sdcreds v0.6.0
+// (tpm2unseal.Unsealer): it stops sending commands once ctx is done, flushes the
+// TPM objects it created, wipes a secret that arrives late and closes the
+// transport once the device answers or after a bound, so a stuck device cannot
+// hold a goroutine or a descriptor for longer than that bound allows.
+type contextUnsealer interface {
+	UnsealContext(ctx context.Context, p *sdcreds.TPM2Params) ([]byte, error)
+}
+
 // ctxUnsealer bounds an unseal by ctx: a TPM read has no deadline, so a stuck
-// device must not hold Open past its context. The abandoned unseal finishes (or
-// fails) in its own goroutine and its secret is wiped there.
+// device must not hold Open past its context. An unsealer that implements
+// UnsealContext (tpm2unseal.Unsealer) is handed ctx and cleans up after itself.
+// Any other unsealer (a test fake, a foreign implementation) is abandoned on
+// cancellation: its unseal finishes (or fails) in its own goroutine and a late
+// secret is wiped there, but nothing closes what it holds; only an
+// implementation that sees ctx can.
 type ctxUnsealer struct {
 	ctx context.Context
 	u   sdcreds.TPM2Unsealer
@@ -35,6 +51,9 @@ type ctxUnsealer struct {
 func (c ctxUnsealer) Unseal(p *sdcreds.TPM2Params) ([]byte, error) {
 	if err := c.ctx.Err(); err != nil {
 		return nil, err
+	}
+	if cu, ok := c.u.(contextUnsealer); ok {
+		return cu.UnsealContext(c.ctx, p)
 	}
 	type result struct {
 		b   []byte
@@ -51,7 +70,7 @@ func (c ctxUnsealer) Unseal(p *sdcreds.TPM2Params) ([]byte, error) {
 	case <-c.ctx.Done():
 		go func() {
 			if r := <-ch; r.b != nil {
-				clear(r.b)
+				wipeSecret(r.b)
 			}
 		}()
 		return nil, c.ctx.Err()
@@ -82,7 +101,10 @@ const maxCredFile = sdcreds.EncryptedMax*2 + 4096
 //     too large, PCR state changed, a TPM key of another TPM, ctx done).
 //
 // TPM2 credentials (tpm2, host+tpm2, pinned SRK) are unsealed through
-// tpm2Unsealer, bounded by ctx. Scoped credentials are not opened here: no scope
+// tpm2Unsealer, bounded by ctx (see ctxUnsealer: with the real unsealer a
+// cancelled ctx also closes the TPM transport; a character device's Close may
+// itself wait on a pending read, so callers should bound their concurrency).
+// Scoped credentials are not opened here: no scope
 // is passed, so they fall back to the binary.
 //
 // No message holds secret bytes: sdcreds errors name only formats, ids and the
