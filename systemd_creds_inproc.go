@@ -30,8 +30,8 @@ var wipeSecret = func(b []byte) { clear(b) }
 // contextUnsealer is the optional context-aware unseal of sdcreds v0.6.0
 // (tpm2unseal.Unsealer): it stops sending commands once ctx is done, flushes the
 // TPM objects it created, wipes a secret that arrives late and closes the
-// transport once the device answers or after a bound, so a stuck device does
-// not leak a goroutine or a descriptor for good.
+// transport once the device answers or after a bound, so a stuck device cannot
+// hold a goroutine or a descriptor for longer than that bound allows.
 type contextUnsealer interface {
 	UnsealContext(ctx context.Context, p *sdcreds.TPM2Params) ([]byte, error)
 }

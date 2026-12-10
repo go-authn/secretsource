@@ -8,7 +8,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"net"
 	"strings"
 	"testing"
 	"time"
@@ -191,56 +190,13 @@ func TestCtxUnsealerWipesALateSecret(t *testing.T) {
 	}
 }
 
-// A real unsealer is handed the context: a TPM that accepts the connection and
-// never answers does not hold the call past its deadline, and its transport is
-// closed once closeBound passes (the descriptor and goroutines are released,
-// where the abandon path of a fake would hold them for good). Takes about a
-// minute, the unsealer's own bound: skipped under -short.
-func TestCtxUnsealerClosesAStuckRealTransport(t *testing.T) {
-	if testing.Short() {
-		t.Skip("waits for the unsealer's 60 s close bound")
-	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Skip(err)
-	}
-	defer ln.Close()
-	closed := make(chan struct{})
-	go func() {
-		c, err := ln.Accept()
-		if err != nil {
-			return
-		}
-		defer c.Close()
-		buf := make([]byte, 4096)
-		for {
-			if _, err := c.Read(buf); err != nil { // EOF: the client closed
-				close(closed)
-				return
-			}
-		}
-	}()
-	port := ln.Addr().(*net.TCPAddr).Port
-	u := tpm2unseal.New(fmt.Sprintf("swtpm:host=127.0.0.1,port=%d", port))
-	blob := []byte{0, 1, 'a', 0, 1, 'b'} // TPM2B priv, TPM2B pub
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	start := time.Now()
-	got, err := ctxUnsealer{ctx, u}.Unseal(&sdcreds.TPM2Params{
-		PCRBank: 0xB, PrimaryAlg: 0x23, Blob: blob, PolicyHash: make([]byte, 32),
-	})
-	if got != nil || !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("got %q, %v", got, err)
-	}
-	if d := time.Since(start); d > 5*time.Second {
-		t.Fatalf("the call outlived its context by %v", d)
-	}
-	select {
-	case <-closed:
-	case <-time.After(90 * time.Second):
-		t.Fatal("the transport of an abandoned unseal was never closed")
-	}
-}
+// The real unsealer has UnsealContext: were it to lose it in an sdcreds update,
+// ctxUnsealer would silently fall back to abandoning the unseal. (The close of
+// a stuck transport is not asserted here: a swtpm connection times out by
+// itself after 60 s, the same as the unsealer's close bound, so a test over a
+// real transport cannot tell the two paths apart. That behaviour is tested in
+// sdcreds, tpm2unseal.TestUnsealContextClosesAStuckTransport, with a seam.)
+var _ contextUnsealer = (*tpm2unseal.Unsealer)(nil)
 
 // A stuck TPM does not hold Open past its context, and the binary is not run.
 func TestCredsTPM2StuckDeviceHonoursContext(t *testing.T) {

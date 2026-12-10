@@ -5,8 +5,9 @@
 - Requires `github.com/go-authn/sdcreds` v0.6.0. A cancelled or expired context
   now reaches the in-process TPM2 unseal (`UnsealContext`): no further command is
   sent, the TPM objects are flushed, a secret that arrives late is wiped and the
-  transport is closed, so a stuck TPM no longer leaves a descriptor and
-  goroutines behind for good (v0.14.0 abandoned the unseal and kept both). A
+  transport is closed after a bound, so a stuck TPM no longer leaves a
+  descriptor and goroutines behind until the device answers or its transport
+  times out (v0.14.0 abandoned the unseal without closing anything). A
   character device's `Close` may still wait on a pending read: bound the
   concurrency of `Open` on a host with a wedged TPM.
 - Corrects the v0.14.0 notes: a PIN or pcrlock credential cannot occur in a
